@@ -2920,14 +2920,47 @@ function sendEditedReceiptWhatsApp() {
   showToast("WhatsApp receipt opened for parent!");
 }
 
+let waBulkSendingActive = false;
+let waBulkAbortFlag = false;
+
+function getFilteredWaReminders() {
+  const classEl = document.getElementById('waBulkClassFilter');
+  const selectedClass = classEl ? classEl.value : 'All';
+  return waRemindersQueue
+    .map((item, origIdx) => ({ item, origIdx }))
+    .filter(({ item }) => selectedClass === 'All' || item.grade === selectedClass);
+}
+
+function updateBulkWaCountDisplay() {
+  const filtered = getFilteredWaReminders();
+  const pendingCount = filtered.filter(({ item }) => !item.sent).length;
+  const countEl = document.getElementById('waModalDueCount');
+  if (countEl) {
+    countEl.innerText = `${filtered.length} (${pendingCount} pending)`;
+  }
+}
+
+function filterBulkWhatsAppTable() {
+  updateBulkWaCountDisplay();
+  renderBulkWhatsAppTable();
+}
+
 async function openBulkWhatsAppModal() {
   try {
     const res = await fetch('/api/whatsapp/due-reminders');
     const data = await res.json();
     waRemindersQueue = data.reminders || [];
     waCurrentQueueIndex = 0;
+    waBulkSendingActive = false;
+    waBulkAbortFlag = false;
 
-    document.getElementById('waModalDueCount').innerText = waRemindersQueue.length;
+    const classEl = document.getElementById('waBulkClassFilter');
+    if (classEl) classEl.value = 'All';
+
+    const banner = document.getElementById('waBulkProgressBanner');
+    if (banner) banner.style.display = 'none';
+
+    updateBulkWaCountDisplay();
     renderBulkWhatsAppTable();
     document.getElementById('whatsappModal').classList.add('open');
   } catch (err) {
@@ -2939,14 +2972,16 @@ function renderBulkWhatsAppTable() {
   const tbody = document.getElementById('waRemindersTableBody');
   tbody.innerHTML = '';
 
-  if (waRemindersQueue.length === 0) {
-    tbody.innerHTML = `<tr><td colspan="7" style="text-align:center; padding:32px; color:#10b981; font-weight:600;">No students with pending dues! All fees cleared.</td></tr>`;
+  const filtered = getFilteredWaReminders();
+
+  if (filtered.length === 0) {
+    tbody.innerHTML = `<tr><td colspan="7" style="text-align:center; padding:32px; color:#10b981; font-weight:600;">No students with pending dues in this selection!</td></tr>`;
     return;
   }
 
-  waRemindersQueue.forEach((item, idx) => {
+  filtered.forEach(({ item, origIdx }) => {
     const tr = document.createElement('tr');
-    tr.id = `waRow_${idx}`;
+    tr.id = `waRow_${origIdx}`;
     tr.innerHTML = `
       <td>
         <strong>${item.studentName}</strong>
@@ -2960,12 +2995,12 @@ function renderBulkWhatsAppTable() {
       <td style="color:#d97706; font-weight:700;">₹${Number(item.vanDue).toLocaleString('en-IN')}</td>
       <td style="color:#ef4444; font-weight:800; font-size:1rem;">₹${Number(item.balanceDue).toLocaleString('en-IN')}</td>
       <td>
-        <span class="badge ${item.sent ? 'badge-paid' : 'badge-unpaid'}" id="waBadge_${idx}">
+        <span class="badge ${item.sent ? 'badge-paid' : 'badge-unpaid'}" id="waBadge_${origIdx}">
           ${item.sent ? 'Sent' : 'Pending'}
         </span>
       </td>
       <td>
-        <button class="btn btn-sm" style="background:#25D366; color:#fff; font-weight:700; padding:6px 12px; font-size:0.8rem;" onclick="openIndividualWaFromModal(${idx})">
+        <button class="btn btn-sm" style="background:#25D366; color:#fff; font-weight:700; padding:6px 12px; font-size:0.8rem;" onclick="openIndividualWaFromModal(${origIdx})">
           <i data-lucide="message-circle" style="width:14px; height:14px; display:inline; margin-right:4px;"></i> Send Both (Eng + தமிழ்)
         </button>
       </td>
@@ -2976,20 +3011,7 @@ function renderBulkWhatsAppTable() {
   initIcons();
 }
 
-function openIndividualWaFromModal(idx) {
-  const item = waRemindersQueue[idx];
-  if (!item || !item.phone) {
-    showToast("Invalid contact details", true);
-    return;
-  }
-
-  item.sent = true;
-  const badge = document.getElementById(`waBadge_${idx}`);
-  if (badge) {
-    badge.innerText = 'Sent';
-    badge.className = 'badge badge-paid';
-  }
-
+function buildWaMessagesForQueueItem(item) {
   const student = allStudents.find(s => s.id === item.studentId) || {
     id: item.studentId,
     name: item.studentName,
@@ -3011,14 +3033,27 @@ function openIndividualWaFromModal(idx) {
   };
 
   const msgs = formatStudentWhatsAppMessages(student);
-  const engMsg = item.englishMessage || msgs.engMsg;
-  const tamMsg = item.tamilMessage || msgs.tamMsg;
+  const hasCustomEng = !!localStorage.getItem('sv_custom_wa_eng_template');
+  const hasCustomTam = !!localStorage.getItem('sv_custom_wa_tam_template');
+  const engMsg = hasCustomEng ? msgs.engMsg : (item.englishMessage || msgs.engMsg);
+  const tamMsg = hasCustomTam ? msgs.tamMsg : (item.tamilMessage || msgs.tamMsg);
   const phone = item.phone;
+  const urlEng = `https://wa.me/${phone}?text=${encodeURIComponent(engMsg)}`;
+  const urlTam = `https://wa.me/${phone}?text=${encodeURIComponent(tamMsg)}`;
 
-  const urlEng = item.whatsappUrlEnglish || `https://wa.me/${phone}?text=${encodeURIComponent(engMsg)}`;
-  const urlTam = item.whatsappUrlTamil || `https://wa.me/${phone}?text=${encodeURIComponent(tamMsg)}`;
+  return { student, phone, engMsg, tamMsg, urlEng, urlTam };
+}
 
-  // Log in backend
+function dispatchQueueItemWhatsApp(item, origIdx, langMode, openDualEditor) {
+  const { student, phone, engMsg, tamMsg, urlEng, urlTam } = buildWaMessagesForQueueItem(item);
+
+  item.sent = true;
+  const badge = document.getElementById(`waBadge_${origIdx}`);
+  if (badge) {
+    badge.innerText = 'Sent';
+    badge.className = 'badge badge-paid';
+  }
+
   fetch('/api/whatsapp/log', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -3028,33 +3063,152 @@ function openIndividualWaFromModal(idx) {
       parentName: item.parentName,
       contact: item.contact,
       amountDue: item.balanceDue,
-      mode: "Bulk Queue (Eng + Tamil Separately)"
+      mode: openDualEditor ? "Bulk Queue (Eng + Tamil Separately)" : `Bulk One-Click (${langMode})`
     })
   }).catch(() => {});
 
-  // Open both messages
-  window.open(urlEng, '_blank');
-  window.open(urlTam, '_blank');
-
-  // Auto-copy Tamil message
-  if (navigator.clipboard && navigator.clipboard.writeText) {
-    navigator.clipboard.writeText(tamMsg).catch(() => {});
+  let blocked = false;
+  if (langMode === 'eng' || langMode === 'both') {
+    const winEng = window.open(urlEng, '_blank');
+    if (!winEng) blocked = true;
+  }
+  if (langMode === 'tam' || langMode === 'both') {
+    const winTam = window.open(urlTam, '_blank');
+    if (!winTam) blocked = true;
   }
 
-  // Open Dual Sender Modal
-  openDualWaModal(student, phone, engMsg, tamMsg);
+  if (openDualEditor) {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(tamMsg).catch(() => {});
+    }
+    openDualWaModal(student, phone, engMsg, tamMsg);
+  }
+
+  return !blocked;
+}
+
+function openIndividualWaFromModal(idx) {
+  const item = waRemindersQueue[idx];
+  if (!item || !item.phone) {
+    showToast("Invalid contact details", true);
+    return;
+  }
+  dispatchQueueItemWhatsApp(item, idx, 'both', true);
+  updateBulkWaCountDisplay();
 }
 
 function sendNextWhatsAppInQueue() {
-  const nextIdx = waRemindersQueue.findIndex(item => !item.sent);
-  if (nextIdx === -1) {
-    showToast("All parent WhatsApp chats in queue have been opened!");
+  const filtered = getFilteredWaReminders();
+  const nextEntry = filtered.find(({ item }) => !item.sent && item.phone);
+  if (!nextEntry) {
+    showToast("All parent WhatsApp chats in this selection have been opened!");
     return;
   }
-  openIndividualWaFromModal(nextIdx);
+  openIndividualWaFromModal(nextEntry.origIdx);
+}
+
+async function sendAllBulkWhatsApp() {
+  if (waBulkSendingActive) {
+    showToast("Bulk sending is already in progress!");
+    return;
+  }
+
+  const pendingList = getFilteredWaReminders().filter(({ item }) => !item.sent && item.phone);
+  if (pendingList.length === 0) {
+    showToast("No pending students with valid phone numbers in this selection! Click Reset to resend.", true);
+    return;
+  }
+
+  const langEl = document.getElementById('waBulkLangMode');
+  const langMode = langEl ? langEl.value : 'both';
+  const classEl = document.getElementById('waBulkClassFilter');
+  const classLabel = classEl ? classEl.value : 'All';
+
+  waBulkSendingActive = true;
+  waBulkAbortFlag = false;
+
+  const sendBtn = document.getElementById('waSendAllBtn');
+  const banner = document.getElementById('waBulkProgressBanner');
+  const progressText = document.getElementById('waBulkProgressText');
+  const stopBtn = document.getElementById('waStopBulkBtn');
+
+  if (sendBtn) sendBtn.disabled = true;
+  if (banner) banner.style.display = 'flex';
+  if (stopBtn) stopBtn.style.display = 'inline-flex';
+
+  let sentCount = 0;
+  let blockedCount = 0;
+
+  for (let i = 0; i < pendingList.length; i++) {
+    if (waBulkAbortFlag) break;
+
+    const { item, origIdx } = pendingList[i];
+    if (progressText) {
+      progressText.innerText = `Sending ${i + 1} / ${pendingList.length} (${classLabel}): ${item.studentName}...`;
+    }
+
+    const rowEl = document.getElementById(`waRow_${origIdx}`);
+    if (rowEl) rowEl.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+
+    const openedOk = dispatchQueueItemWhatsApp(item, origIdx, langMode, false);
+    if (!openedOk) blockedCount++;
+    sentCount++;
+    updateBulkWaCountDisplay();
+
+    if (i < pendingList.length - 1 && !waBulkAbortFlag) {
+      await new Promise(resolve => setTimeout(resolve, 900));
+    }
+  }
+
+  waBulkSendingActive = false;
+  if (sendBtn) sendBtn.disabled = false;
+  if (stopBtn) stopBtn.style.display = 'none';
+
+  if (waBulkAbortFlag) {
+    if (progressText) {
+      progressText.innerText = `Stopped after sending to ${sentCount} of ${pendingList.length} students.`;
+    }
+    showToast(`Bulk sending stopped (${sentCount} sent).`);
+  } else if (blockedCount > 0) {
+    if (progressText) {
+      progressText.innerText = `Processed ${sentCount} students — ${blockedCount} popup(s) blocked by browser! Please allow popups for this site and click Reset to retry.`;
+    }
+    showToast(`Sent ${sentCount}, but browser blocked ${blockedCount} popups. Allow popups for this site!`, true);
+  } else {
+    if (progressText) {
+      progressText.innerText = `Completed! Opened WhatsApp for all ${sentCount} students (${classLabel}).`;
+    }
+    showToast(`Bulk WhatsApp opened for all ${sentCount} students!`);
+  }
+}
+
+function stopBulkWhatsApp() {
+  waBulkAbortFlag = true;
+}
+
+function resetBulkWhatsAppStatus() {
+  if (waBulkSendingActive) {
+    showToast("Stop the active bulk send first.", true);
+    return;
+  }
+  const filtered = getFilteredWaReminders();
+  filtered.forEach(({ item, origIdx }) => {
+    item.sent = false;
+    const badge = document.getElementById(`waBadge_${origIdx}`);
+    if (badge) {
+      badge.innerText = 'Pending';
+      badge.className = 'badge badge-unpaid';
+    }
+  });
+  const banner = document.getElementById('waBulkProgressBanner');
+  if (banner) banner.style.display = 'none';
+  updateBulkWaCountDisplay();
+  showToast(`Reset status for ${filtered.length} students.`);
 }
 
 function closeWhatsAppModal() {
+  waBulkAbortFlag = true;
+  waBulkSendingActive = false;
   document.getElementById('whatsappModal').classList.remove('open');
 }
 

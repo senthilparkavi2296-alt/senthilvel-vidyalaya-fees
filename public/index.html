@@ -1367,14 +1367,45 @@
         <button class="close-btn" onclick="closeWhatsAppModal()">&times;</button>
       </div>
       <div class="modal-body" style="padding:18px 24px;">
-        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:16px; background:#f8fafc; padding:12px 18px; border-radius:8px; border:1px solid #e2e8f0; flex-wrap:wrap; gap:10px;">
-          <div>
+        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:12px; background:#f8fafc; padding:12px 16px; border-radius:8px; border:1px solid #e2e8f0; flex-wrap:wrap; gap:10px;">
+          <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
             <strong>Due Students: <span id="waModalDueCount" style="color:#ef4444;">0</span></strong>
-            <span style="margin: 0 10px; color:#cbd5e1;">|</span>
-            <span style="color:#64748b; font-size:0.85rem;">Clicking "Open WhatsApp" opens each parent's chat directly with pre-filled itemized dues.</span>
+            <select id="waBulkClassFilter" class="select-ctrl" onchange="filterBulkWhatsAppTable()" style="min-width:165px;">
+              <option value="All">All Classes (LKG - 8th)</option>
+              <option value="LKG">LKG</option>
+              <option value="UKG">UKG</option>
+              <option value="1st Std">1st Std</option>
+              <option value="2nd Std">2nd Std</option>
+              <option value="3rd Std">3rd Std</option>
+              <option value="4th Std">4th Std</option>
+              <option value="5th Std">5th Std</option>
+              <option value="6th Std">6th Std</option>
+              <option value="7th Std">7th Std</option>
+              <option value="8th Std">8th Std</option>
+            </select>
+            <select id="waBulkLangMode" class="select-ctrl" style="min-width:170px;" title="Choose message language for one-click bulk sending">
+              <option value="both">English + Tamil (Both)</option>
+              <option value="eng">English Only</option>
+              <option value="tam">Tamil Only</option>
+            </select>
           </div>
-          <button class="btn btn-sm btn-primary" onclick="sendNextWhatsAppInQueue()">
-            <i data-lucide="play"></i> Open Next Parent Chat
+          <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+            <button id="waSendAllBtn" class="btn btn-sm" style="background:#25D366; color:#fff; font-weight:700; padding:8px 14px; box-shadow:0 2px 6px rgba(37,211,102,0.3);" onclick="sendAllBulkWhatsApp()">
+              <i data-lucide="send" style="width:14px; height:14px;"></i> Send All (One Click)
+            </button>
+            <button class="btn btn-sm btn-outline" onclick="sendNextWhatsAppInQueue()" title="Open only the next pending parent chat">
+              <i data-lucide="play" style="width:14px; height:14px;"></i> Next (1 by 1)
+            </button>
+            <button class="btn btn-sm btn-secondary" onclick="resetBulkWhatsAppStatus()" title="Reset Sent status for filtered students">
+              <i data-lucide="rotate-ccw" style="width:14px; height:14px;"></i> Reset
+            </button>
+          </div>
+        </div>
+
+        <div id="waBulkProgressBanner" style="display:none; margin-bottom:12px; background:#eff6ff; border:1px solid #bfdbfe; border-radius:8px; padding:10px 14px; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap;">
+          <div style="font-size:0.85rem; color:#1e3a8a; font-weight:600;" id="waBulkProgressText">Preparing bulk WhatsApp messages...</div>
+          <button id="waStopBulkBtn" class="btn btn-sm" style="background:#ef4444; color:#fff; font-weight:600; padding:4px 10px;" onclick="stopBulkWhatsApp()">
+            Stop
           </button>
         </div>
 
