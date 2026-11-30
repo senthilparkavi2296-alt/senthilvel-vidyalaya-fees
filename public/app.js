@@ -812,7 +812,72 @@ function onStudentMonthlyFeeInput() {
   }
 }
 
-// Collect Fee Helpers for Transportation
+// Collect Fee Helpers for School + Van (Multi-Month)
+function getCollectSelectedStudent() {
+  const studentId = document.getElementById('collectStudentSelect')?.value;
+  return allStudents.find(s => s.id === studentId) || null;
+}
+
+function getCollectMonthlyVanRate(student) {
+  if (student && Number(student.transportMonthlyFee) > 0) return Number(student.transportMonthlyFee);
+  const areaVal = document.getElementById('collectBoardingArea')?.value || '';
+  const found = transportAreas.find(a => areaVal.toLowerCase().includes(a.placeName.toLowerCase()));
+  return found ? Number(found.monthlyFee || 500) : 500;
+}
+
+function renderCollectVanMonthsGrid(student) {
+  const grid = document.getElementById('collectVanMonthsGrid');
+  if (!grid) return;
+
+  const vanDetails = student ? getStudentVanMonthDetails(student) : { paidMonths: [] };
+  const paidSet = new Set(vanDetails.paidMonths || []);
+
+  grid.innerHTML = VAN_MONTHS_LIST.map(m => {
+    const isPaid = paidSet.has(m);
+    return `
+      <label style="display:flex; align-items:center; gap:5px; padding:5px 8px; border-radius:6px; border:1px solid ${isPaid ? '#bbf7d0' : '#cbd5e1'}; background:${isPaid ? '#f0fdf4' : '#fff'}; font-size:0.78rem; cursor:pointer; color:${isPaid ? '#166534' : '#0f172a'};">
+        <input type="checkbox" name="collectVanMonthCb" value="${m}" onchange="onCollectVanMonthSelectionChange()">
+        <span style="font-weight:600;">${m}</span>
+        ${isPaid ? '<span style="font-size:0.65rem; color:#16a34a; font-weight:700;">✓Paid</span>' : ''}
+      </label>
+    `;
+  }).join('');
+}
+
+function onCollectVanMonthSelectionChange() {
+  const student = getCollectSelectedStudent();
+  const checkedCount = document.querySelectorAll('input[name="collectVanMonthCb"]:checked').length;
+  const feeInp = document.getElementById('collectTransportFee');
+  if (feeInp) {
+    const rate = getCollectMonthlyVanRate(student);
+    feeInp.value = checkedCount * rate;
+  }
+  recalcCollectTotalAmount();
+}
+
+function recalcCollectTotalAmount() {
+  const schoolAmt = Math.max(0, Number(document.getElementById('collectSchoolAmount')?.value || 0));
+  const incTransport = document.getElementById('collectIncludeTransport')?.checked;
+  const vanAmt = incTransport ? Math.max(0, Number(document.getElementById('collectTransportFee')?.value || 0)) : 0;
+  const total = schoolAmt + vanAmt;
+
+  const totalEl = document.getElementById('collectAmount');
+  if (totalEl) totalEl.value = total > 0 ? total : '';
+
+  const breakdownEl = document.getElementById('collectAmountBreakdown');
+  if (breakdownEl) {
+    breakdownEl.innerText = `School: ₹${schoolAmt.toLocaleString('en-IN')} + Van: ₹${vanAmt.toLocaleString('en-IN')} = ₹${total.toLocaleString('en-IN')}`;
+  }
+}
+
+function fillFullSchoolDue() {
+  const student = getCollectSelectedStudent();
+  const schoolInp = document.getElementById('collectSchoolAmount');
+  if (!student || !schoolInp) return;
+  schoolInp.value = Math.max(0, Number(student.schoolDue || 0));
+  recalcCollectTotalAmount();
+}
+
 function toggleCollectTransportSection() {
   const cb = document.getElementById('collectIncludeTransport');
   const fields = document.getElementById('collectTransportFields');
@@ -820,20 +885,21 @@ function toggleCollectTransportSection() {
   fields.style.display = cb.checked ? 'block' : 'none';
 
   if (cb.checked) {
-    const studentId = document.getElementById('collectStudentSelect').value;
-    const student = allStudents.find(s => s.id === studentId);
+    const student = getCollectSelectedStudent();
     const areaInp = document.getElementById('collectBoardingArea');
-    const feeInp = document.getElementById('collectTransportFee');
     const modeSelect = document.getElementById('collectTransportMode');
 
     if (student && student.transportOpted) {
       if (!areaInp.value) areaInp.value = student.boardingArea || "Pakkudi";
-      modeSelect.value = student.transportType === 'Monthly' ? 'Monthly' : 'Yearly';
+      modeSelect.value = (student.transportType === 'Yearly') ? 'Yearly' : 'Monthly';
     } else {
       if (!areaInp.value) areaInp.value = (transportAreas[0] ? transportAreas[0].placeName : "Pakkudi");
-      if (!feeInp.value) feeInp.value = modeSelect.value === 'Monthly' ? "500" : "5000";
     }
     onCollectTransportModeChange();
+  } else {
+    const feeInp = document.getElementById('collectTransportFee');
+    if (feeInp) feeInp.value = 0;
+    recalcCollectTotalAmount();
   }
 }
 
@@ -842,29 +908,28 @@ function onCollectTransportModeChange() {
   const monthGroup = document.getElementById('collectTransportMonthGroup');
   const feeInp = document.getElementById('collectTransportFee');
   const areaInp = document.getElementById('collectBoardingArea');
-  const studentId = document.getElementById('collectStudentSelect').value;
-  const student = allStudents.find(s => s.id === studentId);
+  const student = getCollectSelectedStudent();
 
   if (!modeSelect) return;
   const mode = modeSelect.value;
 
   if (mode === 'Monthly') {
     if (monthGroup) monthGroup.style.display = 'block';
-    if (student && student.transportMonthlyFee > 0) {
-      feeInp.value = student.transportMonthlyFee;
-    } else {
-      const found = transportAreas.find(a => (areaInp.value || '').toLowerCase().includes(a.placeName.toLowerCase()));
-      feeInp.value = found ? found.monthlyFee : 500;
-    }
+    renderCollectVanMonthsGrid(student);
+    const checkedCount = document.querySelectorAll('input[name="collectVanMonthCb"]:checked').length;
+    if (feeInp) feeInp.value = checkedCount * getCollectMonthlyVanRate(student);
   } else {
     if (monthGroup) monthGroup.style.display = 'none';
-    if (student && student.transportFee > 0) {
-      feeInp.value = student.transportFee;
+    if (student && Number(student.vanDue) > 0) {
+      feeInp.value = Number(student.vanDue);
+    } else if (student && Number(student.transportFee) > 0) {
+      feeInp.value = Number(student.transportFee);
     } else {
       const found = transportAreas.find(a => (areaInp.value || '').toLowerCase().includes(a.placeName.toLowerCase()));
       feeInp.value = found ? found.yearlyFee : 5000;
     }
   }
+  recalcCollectTotalAmount();
 }
 
 // 4. Fetch Payments / Receipts
@@ -1057,6 +1122,10 @@ function updateCollectStudentPreview(studentId) {
   document.getElementById('previewNetPayable').innerText = `₹${student.netPayable.toLocaleString('en-IN')}`;
   document.getElementById('previewPaid').innerText = `₹${student.totalPaid.toLocaleString('en-IN')}`;
   document.getElementById('previewDue').innerText = `₹${student.balanceDue.toLocaleString('en-IN')}`;
+  const previewSchoolDueEl = document.getElementById('previewSchoolDue');
+  if (previewSchoolDueEl) previewSchoolDueEl.innerText = `₹${Number(student.schoolDue || 0).toLocaleString('en-IN')}`;
+  const previewVanDueEl = document.getElementById('previewVanDue');
+  if (previewVanDueEl) previewVanDueEl.innerText = `₹${Number(student.vanDue || 0).toLocaleString('en-IN')}`;
   
   const boardingElem = document.getElementById('previewBoardingArea');
   if (boardingElem) {
@@ -1076,6 +1145,12 @@ function updateCollectStudentPreview(studentId) {
     transportCb.checked = hasBus;
   }
 
+  // Prefill School Academic Fee with schoolDue (if positive)
+  const schoolAmtInp = document.getElementById('collectSchoolAmount');
+  if (schoolAmtInp) {
+    schoolAmtInp.value = Number(student.schoolDue || 0) > 0 ? Number(student.schoolDue) : 0;
+  }
+
   // Pre-configure collection transport inputs
   const incTransport = document.getElementById('collectIncludeTransport');
   const transportFields = document.getElementById('collectTransportFields');
@@ -1088,22 +1163,18 @@ function updateCollectStudentPreview(studentId) {
       incTransport.checked = true;
       transportFields.style.display = 'block';
       if (areaInput) areaInput.value = student.boardingArea || "Pakkudi";
-      if (modeSelect) modeSelect.value = student.transportType === 'Monthly' ? 'Monthly' : 'Yearly';
+      if (modeSelect) modeSelect.value = (student.transportType === 'Yearly') ? 'Yearly' : 'Monthly';
       onCollectTransportModeChange();
     } else {
       incTransport.checked = false;
       transportFields.style.display = 'none';
       if (areaInput) areaInput.value = "";
-      if (feeInput) feeInput.value = "";
+      if (feeInput) feeInput.value = 0;
+      renderCollectVanMonthsGrid(student);
     }
   }
 
-  // Prefill amount with balance due if positive
-  if (student.balanceDue > 0) {
-    document.getElementById('collectAmount').value = student.balanceDue;
-  } else {
-    document.getElementById('collectAmount').value = '';
-  }
+  recalcCollectTotalAmount();
 }
 
 function quickCollect(studentId) {
@@ -1120,31 +1191,54 @@ function setupForms() {
   collectForm.addEventListener('submit', async (e) => {
     e.preventDefault();
     const studentId = document.getElementById('collectStudentSelect').value;
-    const amount = Number(document.getElementById('collectAmount').value);
+    const schoolAmt = Math.max(0, Number(document.getElementById('collectSchoolAmount')?.value || 0));
     const term = document.getElementById('collectTerm').value;
     const paymentMethod = document.getElementById('collectMode').value;
     const transactionId = document.getElementById('collectRef').value;
     const remarks = document.getElementById('collectRemarks').value;
 
+    const incTransport = document.getElementById('collectIncludeTransport')?.checked;
+    const tMode = incTransport ? (document.getElementById('collectTransportMode')?.value || "Monthly") : "None";
+    const tBoarding = incTransport ? (document.getElementById('collectBoardingArea')?.value || "").trim() : "";
+    const tAmount = incTransport ? Math.max(0, Number(document.getElementById('collectTransportFee')?.value || 0)) : 0;
+
+    let tMonth = "";
+    if (incTransport && tMode === 'Monthly' && tAmount > 0) {
+      const selectedMonths = Array.from(document.querySelectorAll('input[name="collectVanMonthCb"]:checked')).map(cb => cb.value);
+      if (selectedMonths.length === 0) {
+        showToast("Please select at least 1 Van Fee month (e.g. June, July)!", true);
+        return;
+      }
+      tMonth = selectedMonths.join(', ');
+    }
+
+    const amount = schoolAmt + tAmount;
+
     const feeCategories = [];
     document.querySelectorAll('input[name="feeComp"]:checked').forEach(cb => {
       feeCategories.push(cb.value);
     });
+    if (schoolAmt > 0 && !feeCategories.includes('School Academic Fees')) {
+      feeCategories.unshift('School Academic Fees');
+    }
+    if (tAmount > 0 && !feeCategories.includes('Transport / Van Fees')) {
+      feeCategories.push('Transport / Van Fees');
+    }
+    if (tAmount === 0) {
+      const idx = feeCategories.indexOf('Transport / Van Fees');
+      if (idx !== -1) feeCategories.splice(idx, 1);
+      const idx2 = feeCategories.indexOf('Transport Fee');
+      if (idx2 !== -1) feeCategories.splice(idx2, 1);
+    }
 
     if (!studentId) {
       showToast("Please choose a student first", true);
       return;
     }
     if (!amount || amount <= 0) {
-      showToast("Please specify a valid payment amount", true);
+      showToast("Please enter School Fee and/or Van Fee amount", true);
       return;
     }
-
-    const incTransport = document.getElementById('collectIncludeTransport')?.checked;
-    const tMode = incTransport ? (document.getElementById('collectTransportMode')?.value || "Monthly") : "None";
-    const tMonth = (incTransport && tMode === 'Monthly') ? (document.getElementById('collectTransportMonth')?.value || "") : "";
-    const tBoarding = incTransport ? (document.getElementById('collectBoardingArea')?.value || "").trim() : "";
-    const tAmount = incTransport ? Number(document.getElementById('collectTransportFee')?.value || 0) : 0;
 
     try {
       const res = await fetch('/api/payments', {
@@ -1171,6 +1265,9 @@ function setupForms() {
         showToast(`Payment of ₹${amount.toLocaleString('en-IN')} recorded successfully!`);
         collectForm.reset();
         document.getElementById('collectStudentPreview').style.display = 'none';
+        const tFields = document.getElementById('collectTransportFields');
+        if (tFields) tFields.style.display = 'none';
+        recalcCollectTotalAmount();
         await loadAllData();
         // Automatically pop up printable receipt
         viewReceipt(data.payment.receiptNo);
@@ -2536,6 +2633,62 @@ function getStudentVanMonthDetails(student) {
   };
 }
 
+const DEFAULT_WA_ENG_TEMPLATE = `*SENTHILVEL VIDYALAYA SCHOOL*
+{{school_address}} | Contact: {{school_phone}}
+----------------------------------------
+Dear Parent of *{{student_name}}* (Class: *{{class}} - Sec {{section}}*, Roll No: *{{roll_no}}*),
+
+Official Fee Status Update for Academic Year 2026-2027:
+
+*SCHOOL ACADEMIC FEES:*
+* Total School Fee: ₹{{school_total}}
+* Paid Amount: ₹{{school_paid}}
+* Pending School Due: ₹{{school_due}}*
+
+{{van_section}}
+
+----------------------------------------
+*TOTAL CONSOLIDATED SUMMARY:*
+* Net Annual Payable: ₹{{net_payable}}
+* Total Paid to Date: ₹{{total_paid}}
+*TOTAL BALANCE DUE: ₹{{balance_due}}*
+----------------------------------------
+Please settle the pending fee dues at the school office by Cash or UPI (GPay/PhonePe) at the earliest.
+Contact: {{school_phone}}.
+Thank you!
+- Accounts Office, {{school_name}}`;
+
+const DEFAULT_WA_TAM_TEMPLATE = `*செந்தில்வேல் வித்யாலயா பள்ளி (SENTHILVEL VIDYALAYA SCHOOL)*
+பக்குடி, புதுக்கோட்டை | தொடர்பு: {{school_phone}}
+----------------------------------------
+அன்புள்ள பெற்றோருக்கு வணக்கம்! மாணவர்/மாணவி: *{{student_name}}* (வகுப்பு: *{{class}} - பிரிவு {{section}}*, எண்: *{{roll_no}}*),
+
+2026-2027 கல்வியாண்டிற்கான கட்டண விபரம்:
+
+*பள்ளி கல்விக் கட்டணம்:*
+* மொத்த பள்ளி கட்டணம்: ₹{{school_total}}
+* செலுத்திய தொகை: ₹{{school_paid}}
+* செலுத்த வேண்டிய பள்ளி நிலுவை: ₹{{school_due}}*
+
+{{van_section}}
+
+----------------------------------------
+*ஒட்டுமொத்த கட்டண விபரம்:*
+* ஆண்டு மொத்த கட்டணம்: ₹{{net_payable}}
+* இதுவரை செலுத்திய மொத்த தொகை: ₹{{total_paid}}
+*மொத்த நிலுவைத் தொகை: ₹{{balance_due}}*
+----------------------------------------
+நிலுவையில் உள்ள கட்டணத்தை பள்ளி அலுவலகத்தில் ரொக்கமாகவோ அல்லது UPI (GPay/PhonePe) மூலமாகவோ செலுத்துமாறு கேட்டுக்கொள்கிறோம்.
+தொடர்புக்கு: {{school_phone}}.
+நன்றி!
+- கணக்கு அலுவலகம், செந்தில்வேல் வித்யாலயா பள்ளி`;
+
+function interpolateWaTemplate(template, vars) {
+  return String(template || '').replace(/\{\{(\w+)\}\}/g, (match, key) => {
+    return Object.prototype.hasOwnProperty.call(vars, key) ? vars[key] : match;
+  });
+}
+
 function formatStudentWhatsAppMessages(student) {
   const s = student;
   const schoolName = schoolInfo.name || "Senthilvel Vidyalaya School";
@@ -2574,59 +2727,28 @@ function formatStudentWhatsAppMessages(student) {
     vanTamSection = `*பள்ளி வேன் கட்டணம்:* சொந்தப் பயணம் (தேர்வு செய்யப்படவில்லை)`;
   }
 
-  // Message 1: Clean English Format (No emojis causing question marks)
-  const engMsg = 
-`*SENTHILVEL VIDYALAYA SCHOOL*
-${schoolAddr} | Contact: ${schoolPhone}
-----------------------------------------
-Dear Parent of *${s.name}* (Class: *${s.grade} - Sec ${s.section || 'A'}*, Roll No: *${s.rollNo || s.id}*),
+  const baseVars = {
+    school_name: schoolName,
+    school_address: schoolAddr,
+    school_phone: schoolPhone,
+    student_name: s.name || '',
+    class: s.grade || '',
+    section: s.section || 'A',
+    roll_no: s.rollNo || s.id || '',
+    parent_name: s.parentName || 'Parent',
+    school_total: Number(s.netSchoolPayable || 0).toLocaleString('en-IN'),
+    school_paid: Number(s.schoolPaid || 0).toLocaleString('en-IN'),
+    school_due: Number(s.schoolDue || 0).toLocaleString('en-IN'),
+    net_payable: Number(s.netPayable || 0).toLocaleString('en-IN'),
+    total_paid: Number(s.totalPaid || 0).toLocaleString('en-IN'),
+    balance_due: Number(s.balanceDue || 0).toLocaleString('en-IN')
+  };
 
-Official Fee Status Update for Academic Year 2026-2027:
+  const engTemplate = localStorage.getItem('sv_custom_wa_eng_template') || DEFAULT_WA_ENG_TEMPLATE;
+  const tamTemplate = localStorage.getItem('sv_custom_wa_tam_template') || DEFAULT_WA_TAM_TEMPLATE;
 
-*SCHOOL ACADEMIC FEES:*
-* Total School Fee: ₹${(s.netSchoolPayable || 0).toLocaleString('en-IN')}
-* Paid Amount: ₹${(s.schoolPaid || 0).toLocaleString('en-IN')}
-* Pending School Due: ₹${(s.schoolDue || 0).toLocaleString('en-IN')}*
-
-${vanEngSection}
-
-----------------------------------------
-*TOTAL CONSOLIDATED SUMMARY:*
-* Net Annual Payable: ₹${s.netPayable.toLocaleString('en-IN')}
-* Total Paid to Date: ₹${s.totalPaid.toLocaleString('en-IN')}
-*TOTAL BALANCE DUE: ₹${s.balanceDue.toLocaleString('en-IN')}*
-----------------------------------------
-Please settle the pending fee dues at the school office by Cash or UPI (GPay/PhonePe) at the earliest.
-Contact: 9789277169 / 9445987169.
-Thank you!
-- Accounts Office, Senthilvel Vidyalaya School`;
-
-  // Message 2: Clean Tamil Format (தமிழ் வடிவம்)
-  const tamMsg = 
-`*செந்தில்வேல் வித்யாலயா பள்ளி (SENTHILVEL VIDYALAYA SCHOOL)*
-பக்குடி, புதுக்கோட்டை | தொடர்பு: 9789277169, 9445987169
-----------------------------------------
-அன்புள்ள பெற்றோருக்கு வணக்கம்! மாணவர்/மாணவி: *${s.name}* (வகுப்பு: *${s.grade} - பிரிவு ${s.section || 'A'}*, எண்: *${s.rollNo || s.id}*),
-
-2026-2027 கல்வியாண்டிற்கான கட்டண விபரம்:
-
-*பள்ளி கல்விக் கட்டணம்:*
-* மொத்த பள்ளி கட்டணம்: ₹${(s.netSchoolPayable || 0).toLocaleString('en-IN')}
-* செலுத்திய தொகை: ₹${(s.schoolPaid || 0).toLocaleString('en-IN')}
-* செலுத்த வேண்டிய பள்ளி நிலுவை: ₹${(s.schoolDue || 0).toLocaleString('en-IN')}*
-
-${vanTamSection}
-
-----------------------------------------
-*ஒட்டுமொத்த கட்டண விபரம்:*
-* ஆண்டு மொத்த கட்டணம்: ₹${s.netPayable.toLocaleString('en-IN')}
-* இதுவரை செலுத்திய மொத்த தொகை: ₹${s.totalPaid.toLocaleString('en-IN')}
-*மொத்த நிலுவைத் தொகை: ₹${s.balanceDue.toLocaleString('en-IN')}*
-----------------------------------------
-நிலுவையில் உள்ள கட்டணத்தை பள்ளி அலுவலகத்தில் ரொக்கமாகவோ அல்லது UPI (GPay/PhonePe) மூலமாகவோ செலுத்துமாறு கேட்டுக்கொள்கிறோம்.
-தொடர்புக்கு: 9789277169 / 9445987169.
-நன்றி!
-- கணக்கு அலுவலகம், செந்தில்வேல் வித்யாலயா பள்ளி`;
+  const engMsg = interpolateWaTemplate(engTemplate, { ...baseVars, van_section: vanEngSection });
+  const tamMsg = interpolateWaTemplate(tamTemplate, { ...baseVars, van_section: vanTamSection });
 
   return { engMsg, tamMsg };
 }
@@ -3212,8 +3334,10 @@ function closeWhatsAppModal() {
   document.getElementById('whatsappModal').classList.remove('open');
 }
 
+let samplePreviewStudent = null;
+
 function previewWhatsAppMessageTemplate() {
-  const sample = allStudents.find(s => s.balanceDue > 0) || allStudents[0] || {
+  samplePreviewStudent = allStudents.find(s => s.balanceDue > 0) || allStudents[0] || {
     name: "Karthiga",
     grade: "LKG",
     section: "A",
@@ -3232,7 +3356,7 @@ function previewWhatsAppMessageTemplate() {
     balanceDue: 19000
   };
 
-  samplePreviewMessages = formatStudentWhatsAppMessages(sample);
+  samplePreviewMessages = formatStudentWhatsAppMessages(samplePreviewStudent);
   activeWaPreviewTab = 'eng';
   renderWaPreviewContent();
   document.getElementById('waTemplateModal').classList.add('open');
@@ -3244,7 +3368,6 @@ function switchWaPreviewTab(tab) {
 }
 
 function renderWaPreviewContent() {
-  if (!samplePreviewMessages) return;
   const btnEng = document.getElementById('waTabBtnEng');
   const btnTam = document.getElementById('waTabBtnTam');
   const previewEl = document.getElementById('waTemplatePreviewText');
@@ -3255,12 +3378,57 @@ function renderWaPreviewContent() {
   if (activeWaPreviewTab === 'eng') {
     if (btnEng) btnEng.className = 'btn btn-sm btn-primary';
     if (btnTam) btnTam.className = 'btn btn-sm btn-secondary';
-    if (previewEl) previewEl.value = customEng || samplePreviewMessages.engMsg;
+    if (previewEl) previewEl.value = customEng || DEFAULT_WA_ENG_TEMPLATE;
   } else {
     if (btnEng) btnEng.className = 'btn btn-sm btn-secondary';
     if (btnTam) btnTam.className = 'btn btn-sm btn-primary';
-    if (previewEl) previewEl.value = customTam || samplePreviewMessages.tamMsg;
+    if (previewEl) previewEl.value = customTam || DEFAULT_WA_TAM_TEMPLATE;
   }
+
+  updateWaTemplateLivePreview();
+}
+
+function updateWaTemplateLivePreview() {
+  const previewEl = document.getElementById('waTemplatePreviewText');
+  const liveEl = document.getElementById('waTemplateLivePreview');
+  if (!previewEl || !liveEl) return;
+
+  const s = samplePreviewStudent || allStudents.find(st => st.balanceDue > 0) || allStudents[0] || {
+    name: "Karthiga", grade: "LKG", section: "A", rollNo: "LKG-235",
+    netSchoolPayable: 19000, schoolPaid: 0, schoolDue: 19000,
+    transportOpted: false, transportFee: 0, vanPaid: 0, vanDue: 0,
+    netPayable: 19000, totalPaid: 0, balanceDue: 19000
+  };
+
+  const van = getStudentVanMonthDetails(s);
+  const engPaidMonthsStr = van.paidMonths.length > 0 ? van.paidMonths.join(', ') : 'None yet';
+  const engRemMonthsStr = van.remainingMonths.length > 0 ? van.remainingMonths.join(', ') : (s.transportOpted ? 'Nil (Fully Paid)' : 'Not Opted');
+  const tamilPaidMonthsStr = van.paidMonths.length > 0 ? van.paidMonths.map(m => TAMIL_MONTHS_MAP[m] || m).join(', ') : 'இதுவரை செலுத்தப்படவில்லை';
+  const tamilRemMonthsStr = van.remainingMonths.length > 0 ? van.remainingMonths.map(m => TAMIL_MONTHS_MAP[m] || m).join(', ') : (s.transportOpted ? 'முழுவதும் செலுத்தப்பட்டது' : 'தேர்வு செய்யப்படவில்லை');
+
+  const vanSection = activeWaPreviewTab === 'eng'
+    ? (s.transportOpted ? `*VAN / TRANSPORTATION FEES:* Monthly Rate ₹${van.monthlyRate}, Paid: ${engPaidMonthsStr}, Due: ₹${van.vanDue.toLocaleString('en-IN')} (${engRemMonthsStr})` : `*VAN / TRANSPORTATION FEES:* Self Commute (Not Opted)`)
+    : (s.transportOpted ? `*பள்ளி வேன் கட்டணம்:* மாதம் ₹${van.monthlyRate}, செலுத்தியது: ${tamilPaidMonthsStr}, நிலுவை: ₹${van.vanDue.toLocaleString('en-IN')} (${tamilRemMonthsStr})` : `*பள்ளி வேன் கட்டணம்:* சொந்தப் பயணம்`);
+
+  const vars = {
+    school_name: schoolInfo.name || "Senthilvel Vidyalaya School",
+    school_address: schoolInfo.address || "Pakkudi, Pudukottai",
+    school_phone: schoolInfo.phone || "9789277169, 9445987169",
+    student_name: s.name || '',
+    class: s.grade || '',
+    section: s.section || 'A',
+    roll_no: s.rollNo || s.id || '',
+    parent_name: s.parentName || 'Parent',
+    school_total: Number(s.netSchoolPayable || 0).toLocaleString('en-IN'),
+    school_paid: Number(s.schoolPaid || 0).toLocaleString('en-IN'),
+    school_due: Number(s.schoolDue || 0).toLocaleString('en-IN'),
+    net_payable: Number(s.netPayable || 0).toLocaleString('en-IN'),
+    total_paid: Number(s.totalPaid || 0).toLocaleString('en-IN'),
+    balance_due: Number(s.balanceDue || 0).toLocaleString('en-IN'),
+    van_section: vanSection
+  };
+
+  liveEl.innerText = interpolateWaTemplate(previewEl.value, vars);
 }
 
 function saveWaTemplateFormat() {
@@ -3272,11 +3440,12 @@ function saveWaTemplateFormat() {
 
   if (activeWaPreviewTab === 'eng') {
     localStorage.setItem('sv_custom_wa_eng_template', previewEl.value);
-    showToast("Custom English WhatsApp format saved successfully!");
+    showToast("Custom English WhatsApp format saved and applied everywhere!");
   } else {
     localStorage.setItem('sv_custom_wa_tam_template', previewEl.value);
-    showToast("Custom Tamil WhatsApp format saved successfully!");
+    showToast("Custom Tamil WhatsApp format saved and applied everywhere!");
   }
+  updateWaTemplateLivePreview();
 }
 
 function resetWaTemplateFormat() {

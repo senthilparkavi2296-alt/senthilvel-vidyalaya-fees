@@ -591,7 +591,9 @@
                   <div><span style="color:#64748b;">Grade:</span> <strong id="previewGrade">-</strong></div>
                   <div><span style="color:#64748b;">Net Payable:</span> <strong id="previewNetPayable">₹0</strong></div>
                   <div><span style="color:#64748b;">Already Paid:</span> <strong id="previewPaid" style="color:#10b981;">₹0</strong></div>
-                  <div><span style="color:#64748b;">Balance Due:</span> <strong id="previewDue" style="color:#ef4444; font-size:0.95rem;">₹0</strong></div>
+                  <div><span style="color:#64748b;">Total Balance Due:</span> <strong id="previewDue" style="color:#ef4444; font-size:0.95rem;">₹0</strong></div>
+                  <div><span style="color:#64748b;">School Due:</span> <strong id="previewSchoolDue" style="color:#b91c1c;">₹0</strong></div>
+                  <div><span style="color:#64748b;">Van Due:</span> <strong id="previewVanDue" style="color:#d97706;">₹0</strong></div>
                   <div><span style="color:#64748b;">Boarding Stop:</span> <strong id="previewBoardingArea" style="color:#1e3a8a;">-</strong></div>
                   <div><span style="color:#64748b;">Transport Plan:</span> <strong id="previewTransport">No</strong></div>
                   <div><span style="color:#64748b;">Concession:</span> <strong id="previewConcession">₹0</strong></div>
@@ -600,8 +602,17 @@
 
               <div class="form-grid">
                 <div class="form-group">
-                  <label>Payment Amount (₹) *</label>
-                  <input type="number" id="collectAmount" class="form-control" placeholder="Enter amount to collect" min="1" required>
+                  <label style="display:flex; justify-content:space-between; align-items:center;">
+                    <span>School Academic Fee (₹)</span>
+                    <button type="button" class="btn btn-outline btn-sm" onclick="fillFullSchoolDue()" style="padding:1px 8px; font-size:0.72rem;">Fill School Due</button>
+                  </label>
+                  <input type="number" id="collectSchoolAmount" class="form-control" placeholder="Enter School fee (0 if Van only)" min="0" value="0" oninput="recalcCollectTotalAmount()">
+                </div>
+
+                <div class="form-group">
+                  <label>Total Receipt Amount (₹) *</label>
+                  <input type="number" id="collectAmount" class="form-control" placeholder="Auto-calculated (School + Van)" min="1" readonly style="background:#f1f5f9; font-weight:800; color:#1e3a8a; font-size:1.05rem;">
+                  <div id="collectAmountBreakdown" style="font-size:0.75rem; color:#475569; margin-top:3px;">School: ₹0 + Van: ₹0 = ₹0</div>
                 </div>
 
                 <div class="form-group">
@@ -638,51 +649,43 @@
                     <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom: 8px;">
                       <label style="display:flex; align-items:center; gap:8px; font-weight:700; color:#1e3a8a; cursor:pointer; margin:0;">
                         <input type="checkbox" id="collectIncludeTransport" onchange="toggleCollectTransportSection()">
-                        <span>🚌 Include Transportation Fee in this Receipt</span>
+                        <span>🚌 Include Van / Transportation Fee in this Receipt</span>
                       </label>
-                      <span class="badge" style="background:#fef3c7; color:#92400e; font-size:0.75rem;">Monthly or Yearly</span>
+                      <span class="badge" style="background:#fef3c7; color:#92400e; font-size:0.75rem;">Select 1 or More Months</span>
                     </div>
 
                     <div id="collectTransportFields" style="display:none; padding-top: 10px; border-top: 1px dashed #cbd5e1;">
-                      <div style="display:grid; grid-template-columns: repeat(2, 1fr); gap: 12px;">
+                      <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px;">
                         <div class="form-group">
                           <label style="font-size:0.82rem;">Transport Billing Plan *</label>
                           <select id="collectTransportMode" class="form-control" onchange="onCollectTransportModeChange()">
-                            <option value="Monthly">Monthly Transport Fee</option>
+                            <option value="Monthly">Monthly Transport Fee (Select Months)</option>
                             <option value="Yearly">Yearly / Annual Transport Fee</option>
                           </select>
                         </div>
 
-                        <div class="form-group" id="collectTransportMonthGroup">
-                          <label style="font-size:0.82rem;">Month for Transport Fee</label>
-                          <select id="collectTransportMonth" class="form-control">
-                            <option value="June">June 2026</option>
-                            <option value="July">July 2026</option>
-                            <option value="August">August 2026</option>
-                            <option value="September">September 2026</option>
-                            <option value="October">October 2026</option>
-                            <option value="November">November 2026</option>
-                            <option value="December">December 2026</option>
-                            <option value="January">January 2027</option>
-                            <option value="February">February 2027</option>
-                            <option value="March">March 2027</option>
-                            <option value="April">April 2027</option>
-                            <option value="Multiple Months">Multiple Months</option>
-                          </select>
-                        </div>
-
                         <div class="form-group">
-                          <label style="font-size:0.82rem;">Bus Boarding Area / Stop * <span style="font-size:0.72rem; color:#64748b;">(Editable for receipt)</span></label>
+                          <label style="font-size:0.82rem;">Bus Boarding Area / Stop *</label>
                           <input type="text" id="collectBoardingArea" class="form-control" placeholder="e.g. Alangudi, Pakkudi, Keeramangalam">
                         </div>
 
                         <div class="form-group">
-                          <label style="font-size:0.82rem;">Transport Fee Amount (₹) * <span style="font-size:0.72rem; color:#64748b;">(Manual override)</span></label>
-                          <input type="number" id="collectTransportFee" class="form-control" placeholder="e.g. 600" min="0">
+                          <label style="font-size:0.82rem;">Van Fee Amount (₹) * <span style="font-size:0.72rem; color:#64748b;">(Auto from months, editable)</span></label>
+                          <input type="number" id="collectTransportFee" class="form-control" placeholder="e.g. 600" min="0" value="0" oninput="recalcCollectTotalAmount()">
                         </div>
                       </div>
+
+                      <div class="form-group" id="collectTransportMonthGroup" style="margin-top:10px;">
+                        <label style="font-size:0.82rem; font-weight:700; color:#1e3a8a; display:block; margin-bottom:6px;">
+                          Select Van Fee Month(s) (1 or more):
+                        </label>
+                        <div id="collectVanMonthsGrid" style="display:grid; grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); gap:6px;">
+                          <!-- Populated dynamically with June - April checkboxes -->
+                        </div>
+                      </div>
+
                       <p style="margin-top:6px; font-size:0.76rem; color:#64748b; margin-bottom:0;">
-                        💡 You can manually specify the boarding stop and amount here; both will be printed on the official receipt.
+                        💡 Tick one or multiple months to auto-calculate Van Fee, and enter School Fee above if paying both together.
                       </p>
                     </div>
                   </div>
@@ -1579,8 +1582,11 @@
         <button class="close-btn" onclick="closeWaTemplateModal()">&times;</button>
       </div>
       <div class="modal-body">
-        <div style="font-size:0.83rem; color:#1e293b; margin-bottom:12px; background:#eff6ff; padding:8px 12px; border-radius:6px; border-left:3px solid #3b82f6;">
-          <strong>💡 Format Customizer:</strong> You can customize this template format below. Click <strong>Save Format</strong> to remember your customized layout across sessions.
+        <div style="font-size:0.82rem; color:#1e293b; margin-bottom:10px; background:#eff6ff; padding:8px 12px; border-radius:6px; border-left:3px solid #3b82f6;">
+          <strong>💡 Global Template Editor:</strong> Changes saved here will automatically apply to <strong>every student</strong> (Individual, Dual Sender, and Bulk One-Click WhatsApp). Keep the <code>{{...}}</code> tags where you want each student's live details filled in:
+          <div style="margin-top:4px; font-size:0.75rem; color:#1e40af; font-family:monospace;">
+            {{student_name}}, {{class}}, {{section}}, {{roll_no}}, {{school_total}}, {{school_paid}}, {{school_due}}, {{van_section}}, {{net_payable}}, {{total_paid}}, {{balance_due}}
+          </div>
         </div>
         
         <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
@@ -1593,7 +1599,12 @@
           </button>
         </div>
 
-        <textarea id="waTemplatePreviewText" class="form-control" rows="12" style="background:#f8fafc; padding:12px; border-radius:8px; font-family:monospace; font-size:0.8rem; width:100%; resize:vertical; color:#0f172a; border:1px solid #cbd5e1; line-height:1.45;"></textarea>
+        <textarea id="waTemplatePreviewText" class="form-control" rows="11" oninput="updateWaTemplateLivePreview()" style="background:#f8fafc; padding:12px; border-radius:8px; font-family:monospace; font-size:0.8rem; width:100%; resize:vertical; color:#0f172a; border:1px solid #cbd5e1; line-height:1.45;"></textarea>
+
+        <div style="margin-top:10px;">
+          <div style="font-size:0.76rem; font-weight:700; color:#166534; margin-bottom:4px;">Live Sample Preview (for a student):</div>
+          <pre id="waTemplateLivePreview" style="background:#f0fdf4; border:1px solid #bbf7d0; border-radius:6px; padding:8px 10px; font-size:0.74rem; max-height:140px; overflow-y:auto; white-space:pre-wrap; margin:0; color:#0f172a;"></pre>
+        </div>
       </div>
       <div class="modal-footer" style="display:flex; justify-content:space-between; align-items:center;">
         <button type="button" class="btn btn-outline btn-sm" onclick="copyWaTemplateText()">
