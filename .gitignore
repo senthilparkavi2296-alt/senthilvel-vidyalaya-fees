@@ -3,3 +3,5 @@ cloudflared.exe
 *.log
 .DS_Store
 van_fees_images/
+.env
+.env.*
