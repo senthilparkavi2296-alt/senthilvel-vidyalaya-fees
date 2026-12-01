@@ -16,8 +16,74 @@ document.addEventListener('DOMContentLoaded', () => {
   setupNavigation();
   setupSearchAndFilters();
   setupForms();
-  loadAllData();
+  checkAuthAndBoot();
 });
+
+async function checkAuthAndBoot() {
+  try {
+    const res = await fetch('/api/auth/status', { credentials: 'same-origin' });
+    const data = await res.json();
+    const overlay = document.getElementById('adminLoginOverlay');
+    if (data.authenticated) {
+      if (overlay) overlay.style.display = 'none';
+      loadAllData();
+    } else {
+      if (overlay) overlay.style.display = 'flex';
+    }
+  } catch (e) {
+    const overlay = document.getElementById('adminLoginOverlay');
+    if (overlay) overlay.style.display = 'flex';
+  }
+}
+
+async function submitAdminLogin(event) {
+  event.preventDefault();
+  const username = document.getElementById('adminLoginUsername')?.value || '';
+  const password = document.getElementById('adminLoginPassword')?.value || '';
+  const errEl = document.getElementById('adminLoginError');
+  const btn = document.getElementById('adminLoginBtn');
+
+  if (errEl) errEl.style.display = 'none';
+  if (btn) { btn.disabled = true; btn.innerText = 'Signing in...'; }
+
+  try {
+    const res = await fetch('/api/auth/login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      credentials: 'same-origin',
+      body: JSON.stringify({ username, password })
+    });
+    const data = await res.json();
+    if (res.ok && data.success) {
+      const overlay = document.getElementById('adminLoginOverlay');
+      if (overlay) overlay.style.display = 'none';
+      document.getElementById('adminLoginPassword').value = '';
+      showToast('Logged in as Administrator');
+      loadAllData();
+    } else {
+      if (errEl) {
+        errEl.innerText = data.error || 'Invalid credentials';
+        errEl.style.display = 'block';
+      }
+    }
+  } catch (err) {
+    if (errEl) {
+      errEl.innerText = 'Network error: ' + err.message;
+      errEl.style.display = 'block';
+    }
+  } finally {
+    if (btn) { btn.disabled = false; btn.innerText = 'Sign In Securely'; }
+  }
+}
+
+async function logoutAdmin() {
+  try {
+    await fetch('/api/auth/logout', { method: 'POST', credentials: 'same-origin' });
+  } catch (e) {}
+  const overlay = document.getElementById('adminLoginOverlay');
+  if (overlay) overlay.style.display = 'flex';
+  showToast('Logged out');
+}
 
 function initIcons() {
   if (window.lucide) {

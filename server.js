@@ -3,13 +3,31 @@ const cors = require('cors');
 const fs = require('fs');
 const path = require('path');
 const pgDb = require('./db');
+const auth = require('./auth');
 
 const app = express();
 const PORT = process.env.PORT || 5000;
 const DB_FILE = path.join(__dirname, 'database.json');
 
-app.use(cors());
+// Restricted CORS: allow production domain, configured ALLOWED_ORIGIN, and localhost for staging
+const allowedOrigins = [
+  'https://senthilvel-vidyalaya-fees.onrender.com',
+  process.env.ALLOWED_ORIGIN
+].filter(Boolean);
+
+app.use(cors({
+  origin: (origin, callback) => {
+    if (!origin) return callback(null, true); // same-origin or server-to-server
+    if (allowedOrigins.includes(origin) || /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin)) {
+      return callback(null, true);
+    }
+    return callback(new Error('CORS policy: Origin not allowed'));
+  },
+  credentials: true
+}));
+
 app.use(express.json({ limit: '50mb' }));
+app.use(auth.requireAdminAuth);
 app.use(express.static(path.join(__dirname, 'public'), {
   setHeaders: (res, filePath) => {
     if (filePath.endsWith('.html') || filePath.endsWith('.js') || filePath.endsWith('.css')) {
@@ -253,7 +271,7 @@ function getStudentFeeSummary(student, db) {
   };
 }
 
-// Health check endpoint
+// Health check endpoint (public)
 app.get('/api/health', async (req, res) => {
   try {
     if (pgDb.isPostgresEnabled) {
@@ -264,6 +282,48 @@ app.get('/api/health', async (req, res) => {
   } catch (err) {
     return res.status(503).json({ status: 'error', database: 'neon-postgresql', error: err.message });
   }
+});
+
+// Authentication Endpoints
+app.get('/api/auth/status', (req, res) => {
+  const cookies = auth.parseCookies(req);
+  const session = auth.verifyToken(cookies[auth.SESSION_COOKIE_NAME]);
+  res.json({
+    authenticated: Boolean(session),
+    user: session ? session.user : null,
+    adminConfigured: auth.isAdminConfigured()
+  });
+});
+
+app.post('/api/auth/login', (req, res) => {
+  const ip = auth.getClientIp(req);
+  const limit = auth.checkLoginRateLimit(ip);
+  if (!limit.allowed) {
+    return res.status(429).json({
+      error: `Too many failed login attempts. Try again in ${limit.retryAfterSec} seconds.`
+    });
+  }
+
+  if (!auth.isAdminConfigured()) {
+    return res.status(503).json({
+      error: 'Admin credentials not configured on server (set ADMIN_PASSWORD_HASH or ADMIN_PASSWORD).'
+    });
+  }
+
+  const { username, password } = req.body || {};
+  if (!auth.verifyAdminCredentials(username, password)) {
+    auth.recordFailedLogin(ip);
+    return res.status(401).json({ error: 'Invalid username or password' });
+  }
+
+  auth.clearLoginAttempts(ip);
+  auth.setSessionCookie(res, String(username || 'admin').trim());
+  res.json({ success: true, user: String(username || 'admin').trim() });
+});
+
+app.post('/api/auth/logout', (req, res) => {
+  auth.clearSessionCookie(res);
+  res.json({ success: true });
 });
 
 // Routes
@@ -1175,10 +1235,30 @@ app.get('/api/database/backups/:filename', (req, res) => {
   }
 });
 
-// Pre-Restore Validation Endpoint (Does NOT modify database)
+// Download encrypted backup file (AES-256-GCM)
+app.get('/api/database/download-encrypted', async (req, res) => {
+  try {
+    const db = await getDbState();
+    const now = new Date();
+    const dateStr = now.toISOString().split('T')[0];
+    const timeStr = now.toTimeString().split(' ')[0].replace(/:/g, '-');
+    const filename = `senthilvel_vidyalaya_encrypted_${dateStr}_${timeStr}.enc.json`;
+    const encryptedContent = auth.encryptBackupJson(db);
+    res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+    res.setHeader('Content-Type', 'application/json');
+    res.send(encryptedContent);
+  } catch (err) {
+    res.status(503).json({ error: 'Encrypted backup failed: ' + err.message });
+  }
+});
+
+// Pre-Restore Validation Endpoint (Does NOT modify database; supports plain or encrypted backups)
 app.post('/api/database/validate-backup', async (req, res) => {
   try {
-    const data = req.body;
+    let data = req.body;
+    if (data && data.encrypted === true) {
+      data = auth.decryptBackupJson(data);
+    }
     if (!data || typeof data !== 'object') {
       return res.status(400).json({ valid: false, error: "Invalid backup: Payload must be a JSON object" });
     }
@@ -1230,11 +1310,14 @@ app.post('/api/database/validate-backup', async (req, res) => {
   }
 });
 
-// Safe Atomic Restore with Pre-Restore Snapshot & Rollback Protection
+// Safe Atomic Restore with Pre-Restore Snapshot & Rollback Protection (supports plain or encrypted)
 app.post('/api/database/restore', async (req, res) => {
   let preRestoreSnapshot = null;
   try {
-    const data = req.body;
+    let data = req.body;
+    if (data && data.encrypted === true) {
+      data = auth.decryptBackupJson(data);
+    }
     if (!data.students || !Array.isArray(data.students) || data.students.length === 0) {
       return res.status(400).json({ error: "Invalid backup data: missing or empty students list" });
     }
